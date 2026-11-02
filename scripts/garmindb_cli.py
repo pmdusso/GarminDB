@@ -36,6 +36,7 @@ from garmindb import GarminJsonSummaryData, GarminJsonDetailsData, GarminTcxData
 from garmindb import ActivityExporter  # noqa: E402
 
 from garmindb import GarminConnectConfigManager, PluginManager  # noqa: E402
+from garmindb.garmin_connect_auth_adapter import GarminConnectRateLimitError  # noqa: E402
 from garmindb import Statistics  # noqa: E402
 from garmindb import OpenWithBaseCamp, OpenWithGoogleEarth  # noqa: E402
 
@@ -453,7 +454,10 @@ def main(argv):
         garminDbMain.copy_data(args.overwrite, args.latest, stats)
 
     if args.download_data:
-        garminDbMain.download_data(args.overwrite, args.latest, stats)
+        try:
+            garminDbMain.download_data(args.overwrite, args.latest, stats)
+        except GarminConnectRateLimitError as e:
+            logger.error("Stopped downloading: %s. Files downloaded so far are kept; try again in a few hours.", e)
 
     if args.import_data:
         garminDbMain.import_data(args.trace, args.latest, stats)
