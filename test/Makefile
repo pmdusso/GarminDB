@@ -15,10 +15,11 @@ export PYTHONPATH ?= $(PROJECT_BASE)
 DB_TEST_GROUPS=garmin_db activities_db monitoring_db garmin_summary_db summary_db
 DB_OBJECTS_TEST_GROUPS=garmin_db_objects
 FILE_PARSE_TEST_GROUPS=fit_file tcx_loop tcx_file profile_file
-ALL_TEST_GROUPS=$(DB_TEST_GROUPS) $(DB_OBJECTS_TEST_GROUPS) $(FILE_PARSE_TEST_GROUPS)
+DOWNLOAD_TEST_GROUPS=download download_auth_adapter
+ALL_TEST_GROUPS=$(DB_TEST_GROUPS) $(DB_OBJECTS_TEST_GROUPS) $(FILE_PARSE_TEST_GROUPS) $(DOWNLOAD_TEST_GROUPS)
 MANUAL_TEST_GROUPS=copy
 BASE_TESTGROUP=config module_versions
-TEST_GROUPS=$(DB_TEST_GROUPS) $(DB_OBJECTS_TEST_GROUPS) $(FILE_PARSE_TEST_GROUPS) $(MANUAL_TEST_GROUPS) $(BASE_TESTGROUP)
+TEST_GROUPS=$(DB_TEST_GROUPS) $(DB_OBJECTS_TEST_GROUPS) $(FILE_PARSE_TEST_GROUPS) $(MANUAL_TEST_GROUPS) $(BASE_TESTGROUP) $(DOWNLOAD_TEST_GROUPS)
 
 #
 # Over all targets
@@ -33,7 +34,7 @@ file_parse: $(FILE_PARSE_TEST_GROUPS)
 
 db_objects: $(DB_OBJECTS_TEST_GROUPS)
 
-verify_commit: module_versions db_objects analysis
+verify_commit: module_versions $(DOWNLOAD_TEST_GROUPS) db_objects analysis
 
 clean:
 	echo "Cleaning test"

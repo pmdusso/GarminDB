@@ -7,6 +7,7 @@ __license__ = "GPL"
 import logging
 import os
 
+import garminconnect
 from garminconnect import (
     GarminConnectAuthenticationError,
     GarminConnectConnectionError,
@@ -17,15 +18,32 @@ from garminconnect import (
 logger = logging.getLogger(__file__)
 
 
-_GARMINCONNECT_ERRORS = (
-    GarminConnectAuthenticationError,
-    GarminConnectConnectionError,
-    GarminConnectTooManyRequestsError,
+_NOT_FOUND_ERROR = getattr(garminconnect, "GarminConnectNotFoundError", None)
+_GARMINCONNECT_ERRORS = tuple(
+    e for e in (
+        GarminConnectAuthenticationError,
+        GarminConnectConnectionError,
+        GarminConnectTooManyRequestsError,
+        _NOT_FOUND_ERROR,
+    )
+    if e is not None
 )
+
+
+def _is_not_found(exc):
+    """Detect HTTP 404 across garminconnect 0.3.3 (ConnectionError + .response) and >=0.3.11."""
+    if _NOT_FOUND_ERROR is not None and isinstance(exc, _NOT_FOUND_ERROR):
+        return True
+    response = getattr(exc, "response", None)
+    return getattr(response, "status_code", None) == 404
 
 
 class GarminConnectAuthError(Exception):
     """Garmin Connect authentication or request failed."""
+
+
+class GarminConnectNotFoundError(GarminConnectAuthError):
+    """Garmin Connect has no data for the requested resource (HTTP 404)."""
 
 
 class GarminConnectRateLimitError(Exception):
@@ -120,6 +138,8 @@ class GarminConnectAuthAdapter:
         except GarminConnectTooManyRequestsError as e:
             raise GarminConnectRateLimitError(f"Garmin Connect API request rate limited, too many requests (HTTP 429): {e}") from e
         except _GARMINCONNECT_ERRORS as e:
+            if _is_not_found(e):
+                raise GarminConnectNotFoundError(f"Garmin Connect API request not found: {e}") from e
             raise GarminConnectAuthError(f"Garmin Connect API request failed: {e}") from e
 
     def download(self, path, **kwargs):
@@ -131,4 +151,6 @@ class GarminConnectAuthAdapter:
         except GarminConnectTooManyRequestsError as e:
             raise GarminConnectRateLimitError(f"Garmin Connect download rate limited, too many requests (HTTP 429): {e}") from e
         except _GARMINCONNECT_ERRORS as e:
+            if _is_not_found(e):
+                raise GarminConnectNotFoundError(f"Garmin Connect download not found: {e}") from e
             raise GarminConnectAuthError(f"Garmin Connect download failed: {e}") from e

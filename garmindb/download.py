@@ -17,7 +17,7 @@ from tqdm import tqdm
 
 import fitfile.conversions as conversions
 
-from .garmin_connect_auth_adapter import GarminConnectAuthAdapter, GarminConnectAuthError, GarminConnectRateLimitError
+from .garmin_connect_auth_adapter import GarminConnectAuthAdapter, GarminConnectAuthError, GarminConnectNotFoundError, GarminConnectRateLimitError
 
 
 logger = logging.getLogger(__file__)
@@ -141,6 +141,9 @@ class Download():
                 except GarminConnectRateLimitError:
                     # Unlike the transient failures retried below, a rate limit doesn't clear within the backoff.
                     raise
+                except GarminConnectNotFoundError:
+                    # A 404 means there is no data for that day yet (e.g. before the device was used); retrying will not help.
+                    break
                 except Exception as e:
                     if attempt == 5:
                         root_logger.error("Failed to download %s after %d attempts: %s", download_date, attempt, e)
@@ -166,6 +169,8 @@ class Download():
             return False
         try:
             self.save_json_to_file(json_filename, self.garmin.connectapi(url, params=params), overwrite)
+        except GarminConnectNotFoundError:
+            root_logger.debug("No daily summary data for %s", date_str)
         except GarminConnectAuthError as e:
             root_logger.error("Exception getting daily summary: %s", e)
         return True
@@ -181,6 +186,8 @@ class Download():
         url = f'{self.garmin_connect_download_service_url}/wellness/{date.strftime("%Y-%m-%d")}'
         try:
             self.save_binary_file(zip_filename, url)
+        except GarminConnectNotFoundError:
+            root_logger.debug("No monitoring data for %s", date)
         except GarminConnectAuthError as e:
             root_logger.error("Exception getting daily summary: %s", e)
 
@@ -209,6 +216,8 @@ class Download():
             return False
         try:
             self.save_json_to_file(json_filename, self.garmin.connectapi(self.garmin_connect_weight_url, params=params), overwrite)
+        except GarminConnectNotFoundError:
+            root_logger.debug("No weight data for %s", date_str)
         except GarminConnectAuthError as e:
             root_logger.error("Exception getting daily summary: %s", e)
         return True
@@ -294,6 +303,8 @@ class Download():
         url = f'{self.garmin_connect_sleep_daily_url}/{self.display_name}'
         try:
             self.save_json_to_file(json_filename, self.garmin.connectapi(url, params=params), overwrite)
+        except GarminConnectNotFoundError:
+            root_logger.debug("No sleep data for %s", date)
         except GarminConnectAuthError as e:
             root_logger.error("Exception getting daily summary: %s", e)
         return True
@@ -318,6 +329,8 @@ class Download():
         try:
             self.save_json_to_file(json_filename, self.garmin.connectapi(
                 url, params=params), overwrite)
+        except GarminConnectNotFoundError:
+            root_logger.debug("No resting heart rate data for %s", date_str)
         except GarminConnectAuthError as e:
             root_logger.error("Exception getting daily summary %s", e)
         return True
@@ -336,6 +349,8 @@ class Download():
         url = f'{self.garmin_connect_daily_hydration_url}/{date_str}'
         try:
             self.save_json_to_file(json_filename, self.garmin.connectapi(url), overwrite)
+        except GarminConnectNotFoundError:
+            root_logger.debug("No hydration data for %s", date_str)
         except GarminConnectAuthError as e:
             root_logger.error("Exception getting hydration: %s", e)
         return True
@@ -354,6 +369,8 @@ class Download():
         url = f'{self.garmin_connect_hrv_url}/{date_str}'
         try:
             self.save_json_to_file(json_filename, self.garmin.connectapi(url), overwrite)
+        except GarminConnectNotFoundError:
+            root_logger.debug("No HRV data for %s", date_str)
         except Exception as e:
             root_logger.error("Exception getting hrv for %s: %s", date_str, e)
             raise
@@ -373,6 +390,8 @@ class Download():
         url = f'{self.garmin_connect_training_readiness_url}/{date_str}'
         try:
             self.save_json_to_file(json_filename, self.garmin.connectapi(url), overwrite)
+        except GarminConnectNotFoundError:
+            root_logger.debug("No training readiness data for %s", date_str)
         except GarminConnectAuthError as e:
             root_logger.error("Exception getting training readiness %s", e)
         return True
@@ -389,6 +408,8 @@ class Download():
             return False
         try:
             self.save_json_to_file(json_filename, self.garmin.connectapi(url, params=params) if params else self.garmin.connectapi(url), overwrite)
+        except GarminConnectNotFoundError:
+            root_logger.debug("No %s data for %s", name, date_str)
         except GarminConnectAuthError as e:
             root_logger.error("Exception getting %s %s", name, e)
         return True
@@ -444,6 +465,8 @@ class Download():
                 'events': self.garmin.connectapi(f'{self.garmin_connect_body_battery_events_url}/{date_str}'),
             }
             self.save_json_to_file(json_filename, payload, overwrite)
+        except GarminConnectNotFoundError:
+            root_logger.debug("No body battery data for %s", date_str)
         except GarminConnectAuthError as e:
             root_logger.error("Exception getting body battery %s", e)
         return True

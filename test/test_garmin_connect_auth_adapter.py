@@ -7,11 +7,12 @@ __license__ = "GPL"
 import os
 import tempfile
 import unittest
+from types import SimpleNamespace
 
-from garminconnect import GarminConnectAuthenticationError
+import garminconnect
+from garminconnect import GarminConnectAuthenticationError, GarminConnectConnectionError
 from garminconnect import GarminConnectTooManyRequestsError
-
-from garmindb.garmin_connect_auth_adapter import GarminConnectAuthAdapter, GarminConnectAuthError, GarminConnectRateLimitError
+from garmindb.garmin_connect_auth_adapter import GarminConnectAuthAdapter, GarminConnectAuthError, GarminConnectNotFoundError, GarminConnectRateLimitError
 
 
 class FakeConfig:
@@ -165,6 +166,34 @@ class TestGarminConnectAuthAdapter(unittest.TestCase):
         with self.assertRaisesRegex(GarminConnectRateLimitError, "too many requests"):
             adapter.download("/file")
         self.assertFalse(issubclass(GarminConnectRateLimitError, GarminConnectAuthError))
+
+    def test_not_found_requests_raise_not_found_error(self):
+        api_not_found = getattr(garminconnect, "GarminConnectNotFoundError", None)
+
+        def make_not_found():
+            if api_not_found is not None:
+                return api_not_found("404 Client Error: Not Found")
+            exc = GarminConnectConnectionError("API call client error (404): Not Found")
+            exc.response = SimpleNamespace(status_code=404)
+            return exc
+
+        class NotFoundGarmin(FakeGarmin):
+            def connectapi(self, path, **kwargs):
+                if path == "/userprofile-service/socialProfile":
+                    return super().connectapi(path, **kwargs)
+                raise make_not_found()
+
+            def download(self, path, **kwargs):
+                raise make_not_found()
+
+        adapter = GarminConnectAuthAdapter(self.config, garmin_factory=NotFoundGarmin)
+        adapter.login()
+
+        with self.assertRaises(GarminConnectNotFoundError):
+            adapter.connectapi("/usersummary-service/usersummary/daily/display")
+        with self.assertRaises(GarminConnectNotFoundError):
+            adapter.download("/download-service/files/wellness/2019-01-01")
+        self.assertTrue(issubclass(GarminConnectNotFoundError, GarminConnectAuthError))
 
 
 if __name__ == "__main__":
