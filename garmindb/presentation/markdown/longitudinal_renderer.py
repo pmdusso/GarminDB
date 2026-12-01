@@ -9,6 +9,7 @@ estimates (screening, not diagnostic). Power, when a recent qualifying effort
 exists, is shown as a gated eFTP (else the configured FTP, labelled as a goal).
 """
 
+from datetime import date, datetime
 import logging
 from typing import Dict, List, Optional, Tuple
 
@@ -49,6 +50,18 @@ def _sex(value: Optional[str]) -> str:
 
 def _sport(value: str) -> str:
     return _SPORT_PT.get(value, value)
+
+
+def _countdown_str(race_date: Optional[str], ref_date: date) -> str:
+    if not race_date:
+        return ""
+    try:
+        target = datetime.strptime(race_date, "%Y-%m-%d").date()
+    except ValueError:
+        return ""
+    days = max(0, (target - ref_date).days)
+    weeks = round(days / 7)
+    return f"**{weeks} semanas** ({days} dias)"
 
 
 def _verdict_icon(series: MetricSeries) -> str:
@@ -106,8 +119,9 @@ class LongitudinalPresenter:
             "- **Lesões/cirurgias prévias** e queixas musculoesqueléticas atuais.\n"
             "- **Nutrição e GI:** estratégia de hidratação/combustível, tolerância "
             "gastrointestinal em esforço longo, história alimentar (triagem de RED-S).\n"
-            "- **Aclimatação a calor/altitude** e plano de exposição antes da prova "
-            "(Campos do Jordão ~1.600–1.900 m).\n"
+            "- **Aclimatação térmica/altimétrica e recuperação multi-dia:** "
+            "exposição prévia ao clima de serra/altitude e tolerância a "
+            "etapas consecutivas quando aplicável.\n"
             "- **FC máxima real e zonas** (idealmente com cinta/teste) para "
             "contextualizar FC de repouso e VFC ópticas.\n"
             "- **Carga subjetiva:** percepção de fadiga, humor, motivação, qualidade "
@@ -148,13 +162,28 @@ class LongitudinalPresenter:
             weeks = f" · **{r.weeks_to_race} semanas** para a prova"
             if r.days_to_race is not None:
                 weeks += f" ({r.days_to_race} dias)"
+        extra_races = []
+        for item in getattr(r.targets, "races", None) or []:
+            if item.name == r.targets.race_name and item.date == r.targets.race_date:
+                continue
+            tag = f"[{item.priority}] " if item.priority else ""
+            cd = _countdown_str(item.date, r.period_end)
+            meta = " · ".join(x for x in (item.date, item.location, item.profile) if x)
+            extra_races.append(
+                f"**{tag}{item.name}** ({meta})" + (f" — {cd}" if cd else "")
+            )
+        extra_line = (
+            "Provas preparatórias: " + "; ".join(extra_races) + "\n"
+            if extra_races else ""
+        )
         return (
             f"# 🩺 Anamnese esportiva — visão longitudinal {r.period_start} a {r.period_end}\n\n"
             f"**{who}**" + (f" · {demo}" if demo else "") + "\n"
             f"Prova-alvo: **{race}**"
             + (f" ({r.targets.race_date})" if r.targets.race_date else "")
             + weeks + "\n"
-            f"Gerado em {r.generated_at:%d/%m/%Y} a partir do Garmin Connect.\n\n"
+            + extra_line
+            + f"Gerado em {r.generated_at:%d/%m/%Y} a partir do Garmin Connect.\n\n"
             f"**Veredito geral:** {r.readiness_light} {r.readiness_label}\n"
         )
 
@@ -241,10 +270,25 @@ class LongitudinalPresenter:
                          "(peso = mediana das pesagens recentes)")
         lines.append("- **Esporte principal:** ciclismo (foco), corrida e força como "
                      "complemento")
+        profile_desc = (
+            getattr(r.targets, "race_profile", None)
+            or "prova de resistência/montanha"
+        )
         lines.append(f"- **Prova-alvo:** {r.targets.race_name or '—'}"
                      + (f" em {r.targets.race_date}" if r.targets.race_date else "")
-                     + (f" — gran fondo de montanha; **{r.weeks_to_race} semanas** a partir desta data"
+                     + (f" — {profile_desc}; **{r.weeks_to_race} semanas** a partir desta data"
                         if r.weeks_to_race is not None else ""))
+        for item in getattr(r.targets, "races", None) or []:
+            if item.name == r.targets.race_name and item.date == r.targets.race_date:
+                continue
+            tag = f"Prova {item.priority}" if item.priority else "Prova intermediária"
+            cd = _countdown_str(item.date, r.period_end)
+            details = " · ".join(x for x in (item.location, item.profile) if x)
+            lines.append(
+                f"- **{tag}:** {item.name} em {item.date}"
+                + (f" ({details})" if details else "")
+                + (f" — {cd} a partir desta data" if cd else "")
+            )
         if r.current_load:
             lines.append(f"- **Carga atual:** CTL (fitness) {_num(r.current_load.ctl, 0)} · "
                          f"ATL (fadiga) {_num(r.current_load.atl, 0)} · "

@@ -5,6 +5,7 @@ import pytest
 
 from garmindb.analysis.performance_targets import (
     PerformanceTargets,
+    RaceTarget,
     load_performance_targets,
 )
 
@@ -49,3 +50,44 @@ def test_numeric_strings_are_coerced(tmp_path):
     t = load_performance_targets(str(p))
     assert t.ftp_watts == 325.0
     assert t.wkg_target == 4.0
+
+
+def test_loads_races_calendar_and_profile(tmp_path):
+    p = tmp_path / "targets.json"
+    p.write_text(json.dumps({
+        "ftp_watts": 325,
+        "race_name": "Legends Bike Race",
+        "race_date": "2027-04-29",
+        "race_profile": "stage race de gravel · 4 etapas",
+        "races": [
+            {
+                "name": "SOUL Gravellands",
+                "date": "2027-02-20",
+                "priority": "B",
+                "location": "Farroupilha/RS",
+                "profile": "150 km · 3.800 m+",
+            },
+            {
+                "name": "Legends Bike Race",
+                "date": "2027-04-29",
+                "priority": "A",
+            },
+        ],
+    }))
+    t = load_performance_targets(str(p))
+    assert t.race_profile == "stage race de gravel · 4 etapas"
+    assert len(t.races) == 2
+    assert t.races[0] == RaceTarget(
+        name="SOUL Gravellands",
+        date="2027-02-20",
+        priority="B",
+        location="Farroupilha/RS",
+        profile="150 km · 3.800 m+",
+    )
+
+
+def test_malformed_races_raises_value_error(tmp_path):
+    p = tmp_path / "targets.json"
+    p.write_text(json.dumps({"races": [{"name": "Missing date"}]}))
+    with pytest.raises(ValueError):
+        load_performance_targets(str(p))

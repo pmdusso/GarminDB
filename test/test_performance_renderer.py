@@ -2,7 +2,7 @@
 from datetime import date, datetime
 from garmindb.presentation.markdown.performance_renderer import PerformancePresenter
 from garmindb.analysis.performance_report import PerformanceReport, ScorecardRow
-from garmindb.analysis.performance_targets import PerformanceTargets
+from garmindb.analysis.performance_targets import PerformanceTargets, RaceTarget
 from garmindb.analysis.power_analyzer import PowerAnalysisResult
 from garmindb.analysis.report_state import MetricDelta
 from garmindb.analysis.decoupling_analyzer import (
@@ -226,3 +226,24 @@ def test_render_pahr_section_present_with_indoor_label():
 def test_render_pahr_absent_emits_nothing():
     md = PerformancePresenter(include_metadata=False).render(_report())
     assert "potência:FC" not in md
+
+
+def test_render_calendar_with_b_and_a_races():
+    r = _report()
+    r.targets = PerformanceTargets(
+        ftp_watts=325,
+        weight_target_kg=80,
+        wkg_target=4.0,
+        race_name="Legends Bike Race",
+        race_date="2027-04-29",
+        races=[
+            RaceTarget(name="SOUL Gravellands", date="2027-02-20",
+                       priority="B", profile="150 km · 3.800 m+"),
+            RaceTarget(name="Legends Bike Race", date="2027-04-29",
+                       priority="A", profile="4 etapas · 370,3 km"),
+        ],
+    )
+    md = PerformancePresenter(include_metadata=False).render(r)
+    assert "Calendário:" in md
+    assert "[B] SOUL Gravellands" in md
+    assert "[A] Legends Bike Race" in md

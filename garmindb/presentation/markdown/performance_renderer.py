@@ -1,5 +1,6 @@
 """Render a PerformanceReport to Markdown."""
 
+from datetime import datetime
 import logging
 from typing import List
 
@@ -44,11 +45,30 @@ class PerformancePresenter:
 
     def _header(self, r: PerformanceReport) -> str:
         race = r.targets.race_name or "prova-alvo"
+        cal_items = []
+        for item in getattr(r.targets, "races", None) or []:
+            tag = f"[{item.priority}] " if item.priority else ""
+            weeks_txt = ""
+            try:
+                d_left = max(
+                    0,
+                    (datetime.strptime(item.date, "%Y-%m-%d").date() - r.period_end).days,
+                )
+                weeks_txt = f" · {round(d_left / 7)} sem"
+            except ValueError:
+                pass
+            prof = f" · {item.profile}" if item.profile else ""
+            cal_items.append(f"{tag}{item.name} ({item.date}{weeks_txt}{prof})")
+        cal_line = (
+            "Calendário: " + " | ".join(cal_items) + "\n"
+            if cal_items else ""
+        )
         return (
             f"# 🎯 Performance — {r.period_start} a {r.period_end}\n\n"
             f"Meta: {race}"
             + (f" ({r.targets.race_date})" if r.targets.race_date else "")
             + f" · gerado {r.generated_at:%d/%m/%Y}\n"
+            + cal_line
         )
 
     def _readiness(self, r: PerformanceReport) -> str:

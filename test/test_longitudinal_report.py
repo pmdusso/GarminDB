@@ -14,7 +14,7 @@ from garmindb.analysis.longitudinal_report import (
     _sparkline,
     _ym,
 )
-from garmindb.analysis.performance_targets import PerformanceTargets
+from garmindb.analysis.performance_targets import PerformanceTargets, RaceTarget
 from garmindb.presentation.markdown.longitudinal_renderer import (
     LongitudinalPresenter,
 )
@@ -361,6 +361,34 @@ def test_days_and_weeks_to_race(tmp_path):
     report = b.build()
     assert report.days_to_race == days
     assert report.weeks_to_race == round(days / 7)   # 16, not floor 15
+
+
+def test_renderer_renders_race_profile_and_preparatory_races(tmp_path):
+    targets = PerformanceTargets(
+        race_name="Legends Bike Race — Ultimate",
+        race_date="2027-04-29",
+        race_profile="stage race de gravel · 4 etapas",
+        races=[
+            RaceTarget(
+                name="SOUL Gravellands Vale dos Vinhedos",
+                date="2027-02-20",
+                priority="B",
+                location="Farroupilha/RS",
+                profile="150 km · 3.800 m+",
+            ),
+            RaceTarget(
+                name="Legends Bike Race — Ultimate",
+                date="2027-04-29",
+                priority="A",
+            ),
+        ],
+    )
+    report = _builder(tmp_path, date(2025, 1, 1), date(2026, 12, 1), targets).build()
+    md = LongitudinalPresenter().render(report)
+    assert "stage race de gravel · 4 etapas" in md
+    assert "SOUL Gravellands Vale dos Vinhedos" in md
+    assert "Prova B:" in md
+    assert "Campos do Jordão" not in md
 
 
 def test_training_readiness_none_when_analyzer_raises(tmp_path):
