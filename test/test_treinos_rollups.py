@@ -76,17 +76,17 @@ def test_power_summary_rollup_uses_activity_records_power(tmp_path):
     assert row == ("a1", "2026-07-02", 300.0, 500, 300.0, None, 5)
 
 
-def test_daily_hrv_series_prefers_monitoring_and_falls_back_to_garmin_hrv(tmp_path):
+def test_daily_hrv_series_prefers_connect_hrv_over_shifted_monitoring_columns(tmp_path):
     mon = sqlite3.connect(tmp_path / "garmin_monitoring.db")
     mon.executescript("""
         CREATE TABLE monitoring_hrv_status (
-            timestamp TEXT, weekly_average REAL, last_night_average REAL,
-            baseline_low REAL, baseline_high REAL, status INTEGER
+            timestamp TEXT, weekly_average REAL, last_night REAL,
+            last_night_average REAL, baseline_low REAL, baseline_high REAL, status INTEGER
         );
     """)
     mon.execute(
-        "INSERT INTO monitoring_hrv_status VALUES (?,?,?,?,?,?)",
-        ("2023-01-01 00:00:00", 54.0, 55.0, 45.0, 65.0, 4),
+        "INSERT INTO monitoring_hrv_status VALUES (?,?,?,?,?,?,?)",
+        ("2026-11-29 09:47:11.000000", 40.0, 35.0, 52.0, 32.0, 34.0, 4),
     )
     mon.commit()
     mon.close()
@@ -98,14 +98,49 @@ def test_daily_hrv_series_prefers_monitoring_and_falls_back_to_garmin_hrv(tmp_pa
             baseline_low REAL, baseline_upper REAL
         );
     """)
-    garmin.execute("INSERT INTO hrv VALUES (?,?,?,?,?,?)", ("2023-01-01", 40, 41, "LOW", 35, 50))
-    garmin.execute("INSERT INTO hrv VALUES (?,?,?,?,?,?)", ("2024-01-01", 48, 49, "BALANCED", 42, 62))
+    garmin.execute(
+        "INSERT INTO hrv VALUES (?,?,?,?,?,?)",
+        ("2026-11-29 00:00:00.000000", 40, 35, "BALANCED", 34, 45),
+    )
     garmin.commit()
     garmin.close()
 
-    rows = daily_hrv_series(tmp_path, dt.date(2023, 1, 1), dt.date(2024, 1, 1))
+    rows = daily_hrv_series(tmp_path, dt.date(2026, 11, 20), dt.date(2026, 11, 29))
 
-    assert [(r["day"], r["last_night_avg"], r["source"]) for r in rows] == [
-        ("2023-01-01", 55.0, "monitoring"),
-        ("2024-01-01", 49.0, "garmin"),
-    ]
+    assert rows == [{
+        "day": "2026-11-29",
+        "weekly_avg": 40,
+        "last_night_avg": 35,
+        "baseline_low": 34,
+        "baseline_upper": 45,
+        "status": "BALANCED",
+        "source": "garmin",
+    }]
+
+
+def test_daily_hrv_series_monitoring_fallback_reads_last_night_not_5min_peak(tmp_path):
+    mon = sqlite3.connect(tmp_path / "garmin_monitoring.db")
+    mon.executescript("""
+        CREATE TABLE monitoring_hrv_status (
+            timestamp TEXT, weekly_average REAL, last_night REAL,
+            last_night_average REAL, baseline_low REAL, baseline_high REAL, status INTEGER
+        );
+    """)
+    mon.execute(
+        "INSERT INTO monitoring_hrv_status VALUES (?,?,?,?,?,?,?)",
+        ("2023-01-01 08:15:00.000000", 41.0, 39.0, 61.0, 31.0, 34.0, 4),
+    )
+    mon.commit()
+    mon.close()
+
+    rows = daily_hrv_series(tmp_path, dt.date(2023, 1, 1), dt.date(2023, 1, 1))
+
+    assert rows == [{
+        "day": "2023-01-01",
+        "weekly_avg": 41.0,
+        "last_night_avg": 39.0,
+        "baseline_low": None,
+        "baseline_upper": None,
+        "status": 4,
+        "source": "monitoring",
+    }]

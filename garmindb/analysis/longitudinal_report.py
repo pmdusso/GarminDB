@@ -733,11 +733,9 @@ class LongitudinalReportBuilder:
         return s
 
     def _hrv_series(self) -> MetricSeries:
-        # Only last_night_average is on the same scale as the displayed values.
-        # Garmin's baseline_low/high columns are on a different/legacy scale
-        # (~33-40 ms here vs ~50-76 ms nightly) and would print a band that does
-        # not contain its own mean, so we derive the personal baseline from the
-        # series itself (mean ± 1 SD over the chronic window), like the others.
+        # Nightly rMSSD comes from garmin.db/hrv (Connect JSON), falling back to
+        # monitoring_hrv_status.last_night for pre-2024 nights. Personal baseline
+        # is computed consistently from the chronic window (mean ± 1 SD).
         daily = {}
         for row in daily_hrv_series(self._db_dir, self._start, self._end):
             day = _parse_date(row["day"])

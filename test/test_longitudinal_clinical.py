@@ -103,9 +103,10 @@ def _write_monitoring_db(db_dir, hrv=None):
     for d, v in (hrv or {}).items():
         con.execute(
             "INSERT INTO monitoring_hrv_status (timestamp, weekly_average, "
-            "last_night_average, baseline_low, baseline_high, status) "
-            "VALUES (?,?,?,?,?,?)",
+            "last_night, last_night_average, baseline_low, baseline_high, status) "
+            "VALUES (?,?,?,?,?,?,?)",
             (f"{d} 07:00:00", v.get("weekly_average"),
+             v.get("last_night", v.get("last_night_average")),
              v.get("last_night_average"), v.get("baseline_low"),
              v.get("baseline_high"), v.get("status")))
     con.commit()

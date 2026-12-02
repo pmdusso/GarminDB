@@ -108,25 +108,14 @@ def power_summary_rows(db_dir, start, end):
 def daily_hrv_series(db_dir, start, end):
     db_dir = Path(db_dir)
     by_day = {}
-    for row in _monitoring_hrv_rows(db_dir, start, end):
-        day = _day(row["timestamp"])
-        by_day[day] = {
-            "day": day,
-            "weekly_avg": row.get("weekly_average"),
-            "last_night_avg": row["last_night_average"],
-            "baseline_low": row.get("baseline_low"),
-            "baseline_upper": row.get("baseline_high"),
-            "status": row.get("status"),
-            "source": "monitoring",
-        }
     for row in _query(
         db_dir, "garmin.db",
         "SELECT day, weekly_avg, last_night_avg, baseline_low, baseline_upper, status "
-        "FROM hrv WHERE day BETWEEN ? AND ? AND last_night_avg IS NOT NULL",
+        "FROM hrv WHERE date(day) BETWEEN ? AND ? AND last_night_avg IS NOT NULL",
         (start.isoformat(), end.isoformat()),
     ):
         day = _day(row["day"])
-        by_day.setdefault(day, {
+        by_day[day] = {
             "day": day,
             "weekly_avg": row["weekly_avg"],
             "last_night_avg": row["last_night_avg"],
@@ -134,6 +123,21 @@ def daily_hrv_series(db_dir, start, end):
             "baseline_upper": row["baseline_upper"],
             "status": row["status"],
             "source": "garmin",
+        }
+    for row in _monitoring_hrv_rows(db_dir, start, end):
+        day = _day(row["timestamp"])
+        # tcgoetz/Fit maps FIT hrv_status_summary off-by-one: last_night holds the
+        # true nightly average, last_night_average holds the 5-min peak, and
+        # baseline_low/high hold fields 3/4 (low_upper / balanced_lower), not the
+        # balanced band.
+        by_day.setdefault(day, {
+            "day": day,
+            "weekly_avg": row.get("weekly_average"),
+            "last_night_avg": row["last_night"],
+            "baseline_low": None,
+            "baseline_upper": None,
+            "status": row.get("status"),
+            "source": "monitoring",
         })
     return [by_day[d] for d in sorted(by_day)]
 
@@ -141,14 +145,20 @@ def daily_hrv_series(db_dir, start, end):
 def _monitoring_hrv_rows(db_dir, start, end):
     for db_name in ("monitoring_db.db", "garmin_monitoring.db"):
         cols = _columns(db_dir, db_name, "monitoring_hrv_status")
-        if not {"timestamp", "last_night_average"}.issubset(cols):
+        if "timestamp" not in cols:
             continue
-        optional = [c for c in ("weekly_average", "baseline_low", "baseline_high", "status") if c in cols]
-        select = ["timestamp", "last_night_average"] + optional
+        if "last_night" in cols:
+            val_col = "last_night"
+        elif "last_night_average" in cols:
+            val_col = "last_night_average"
+        else:
+            continue
+        optional = [c for c in ("weekly_average", "status") if c in cols]
+        select = ["timestamp", f"{val_col} AS last_night"] + optional
         rows = _query(
             db_dir, db_name,
             f"SELECT {', '.join(select)} FROM monitoring_hrv_status "
-            "WHERE date(timestamp) BETWEEN ? AND ? AND last_night_average IS NOT NULL",
+            f"WHERE date(timestamp) BETWEEN ? AND ? AND {val_col} IS NOT NULL",
             (start.isoformat(), end.isoformat()),
         )
         if rows:

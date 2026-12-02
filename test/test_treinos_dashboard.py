@@ -280,3 +280,40 @@ def test_hrv_status_fallback_uses_last_night_against_nightly_baseline():
     assert _hrv_status_pt(3, 40, 45, 60) == ("Baixo", "warning")
     assert _hrv_status_pt(3, 70, 45, 60) == ("Alto", "warning")
     assert _hrv_status_pt(3, 52, 45, 60) == ("Equilibrado", "good")
+
+
+def test_dashboard_hrv_prefers_connect_values_and_band_over_shifted_monitoring(tmp_path):
+    _mk_dbs(tmp_path)
+    mon = sqlite3.connect(tmp_path / "garmin_monitoring.db")
+    mon.executescript("""
+        CREATE TABLE monitoring_hrv_status (
+            timestamp TEXT, weekly_average REAL, last_night REAL,
+            last_night_average REAL, baseline_low REAL, baseline_high REAL, status INTEGER
+        );
+    """)
+    for i in range(10):
+        day = (TODAY - dt.timedelta(days=i)).isoformat()
+        mon.execute(
+            "INSERT INTO monitoring_hrv_status VALUES (?,?,?,?,?,?,?)",
+            (f"{day} 09:00:00", 52.0, float(50 + i % 5), 73.0, 32.0, 34.0, 4),
+        )
+    mon.commit()
+    mon.close()
+
+    dash = build_dashboard(db_dir=str(tmp_path), period_end=END)
+    hrv_ts = dash["carga-performance"]["training_status"]["hrv"]
+    assert hrv_ts == {
+        "value_ms": 52,
+        "window": "weekly_avg",
+        "baseline_low": 45,
+        "baseline_high": 60,
+        "label_pt": "Equilibrado",
+        "level": "good",
+    }
+
+    rec = dash["recuperacao-sono"]
+    hrv_hero = next(h for h in rec["hero"] if "HRV" in h["label"])
+    assert hrv_hero["value"] == 50
+    hrv_chart = next(c for c in rec["charts"] if c["title"] == "HRV vs baseline")
+    assert hrv_chart["band"] == {"low": 45, "high": 60}
+    assert hrv_chart["series"][0]["values"][-1] == 50
