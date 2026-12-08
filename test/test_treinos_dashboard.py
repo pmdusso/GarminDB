@@ -317,3 +317,48 @@ def test_dashboard_hrv_prefers_connect_values_and_band_over_shifted_monitoring(t
     hrv_chart = next(c for c in rec["charts"] if c["title"] == "HRV vs baseline")
     assert hrv_chart["band"] == {"low": 45, "high": 60}
     assert hrv_chart["series"][0]["values"][-1] == 50
+
+
+def test_load_focus_insight_matches_reported_shortage_bucket(tmp_path):
+    _mk_dbs(tmp_path)
+    garmin = sqlite3.connect(tmp_path / "garmin.db")
+    base_payload = json.loads(
+        garmin.execute("SELECT payload_json FROM connect_metric_raw WHERE metric = 'training_status'").fetchone()[0]
+    )
+    load_dto = next(iter(base_payload["mostRecentTrainingLoadBalance"]["metricsTrainingLoadBalanceDTOMap"].values()))
+
+    load_dto["trainingBalanceFeedbackPhrase"] = "AEROBIC_HIGH_SHORTAGE"
+    load_dto["monthlyLoadAerobicLow"] = 790.0
+    load_dto["monthlyLoadAerobicLowTargetMin"] = 515
+    load_dto["monthlyLoadAerobicLowTargetMax"] = 1168
+    load_dto["monthlyLoadAerobicHigh"] = 371.1
+    load_dto["monthlyLoadAerobicHighTargetMin"] = 681
+    load_dto["monthlyLoadAerobicHighTargetMax"] = 1333
+    garmin.execute("UPDATE connect_metric_raw SET payload_json = ? WHERE metric = 'training_status'", (json.dumps(base_payload),))
+    garmin.commit()
+
+    carga = build_dashboard(db_dir=str(tmp_path), period_end=END)["carga-performance"]
+    insight = next(i for i in carga["insights"] if i["title"] == "Foco de carga Garmin")
+    assert insight["severity"] == "warning"
+    assert insight["body"] == "Déficit de aeróbica alta: Garmin reporta 371 vs alvo 681-1333."
+
+    load_dto["trainingBalanceFeedbackPhrase"] = "ANAEROBIC_SHORTAGE"
+    load_dto["monthlyLoadAnaerobic"] = 0.0
+    load_dto["monthlyLoadAnaerobicTargetMin"] = 217
+    load_dto["monthlyLoadAnaerobicTargetMax"] = 652
+    garmin.execute("UPDATE connect_metric_raw SET payload_json = ? WHERE metric = 'training_status'", (json.dumps(base_payload),))
+    garmin.commit()
+
+    carga = build_dashboard(db_dir=str(tmp_path), period_end=END)["carga-performance"]
+    insight = next(i for i in carga["insights"] if i["title"] == "Foco de carga Garmin")
+    assert insight["body"] == "Déficit de anaeróbico: Garmin reporta 0 vs alvo 217-652."
+
+    load_dto["trainingBalanceFeedbackPhrase"] = "BALANCED"
+    garmin.execute("UPDATE connect_metric_raw SET payload_json = ? WHERE metric = 'training_status'", (json.dumps(base_payload),))
+    garmin.commit()
+    garmin.close()
+
+    carga = build_dashboard(db_dir=str(tmp_path), period_end=END)["carga-performance"]
+    insight = next(i for i in carga["insights"] if i["title"] == "Foco de carga Garmin")
+    assert insight["severity"] == "info"
+    assert insight["body"] == "Foco de carga equilibrado."

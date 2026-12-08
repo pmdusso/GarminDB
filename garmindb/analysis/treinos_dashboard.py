@@ -253,6 +253,13 @@ def _load_focus_pt(phrase):
     return labels.get(str(phrase or "").upper())
 
 
+_LOAD_FOCUS_KEYS = {
+    "AEROBIC_LOW_SHORTAGE": ("monthlyLoadAerobicLow", "monthlyLoadAerobicLowTargetMin", "monthlyLoadAerobicLowTargetMax"),
+    "AEROBIC_HIGH_SHORTAGE": ("monthlyLoadAerobicHigh", "monthlyLoadAerobicHighTargetMin", "monthlyLoadAerobicHighTargetMax"),
+    "ANAEROBIC_SHORTAGE": ("monthlyLoadAnaerobic", "monthlyLoadAnaerobicTargetMin", "monthlyLoadAnaerobicTargetMax"),
+}
+
+
 def _acute_load_level(ratio, low=0.8, high=1.3):
     if ratio is None:
         return "neutral"
@@ -510,13 +517,20 @@ def _build_carga_performance(db_dir, cfg, start, end):
                               {"label": "20min", "values": [r["best_1200s"] for r in power_rows]}],
                              default_window=90))
     insights = []
-    load_label = _load_focus_pt(official_load.get("trainingBalanceFeedbackPhrase"))
+    phrase = str(official_load.get("trainingBalanceFeedbackPhrase") or "").upper()
+    load_label = _load_focus_pt(phrase)
     if load_label:
-        low = _number(official_load.get("monthlyLoadAerobicLow"))
-        target_min = _number(official_load.get("monthlyLoadAerobicLowTargetMin"))
-        target_max = _number(official_load.get("monthlyLoadAerobicLowTargetMax"))
-        context = f": Garmin reporta {low} vs alvo {target_min}-{target_max}." if low and target_min and target_max else "."
-        insights.append(_insight("warning", "Foco de carga Garmin", load_label + context))
+        keys = _LOAD_FOCUS_KEYS.get(phrase)
+        val = _number(official_load.get(keys[0])) if keys else None
+        target_min = _number(official_load.get(keys[1])) if keys else None
+        target_max = _number(official_load.get(keys[2])) if keys else None
+        context = (
+            f": Garmin reporta {val} vs alvo {target_min}-{target_max}."
+            if val is not None and target_min is not None and target_max is not None
+            else "."
+        )
+        severity = "info" if phrase == "BALANCED" else "warning"
+        insights.append(_insight(severity, "Foco de carga Garmin", load_label + context))
     hero = [
         _hero("Forma", form, "", status, "crônica − aguda · positivo = fresco", "fitness-balance"),
         _hero("ACWR (7d/28d)", acwr, "", "neutral", "faixa informativa 0,8–1,3"),
@@ -558,10 +572,9 @@ def _build_recuperacao_sono(db_dir, cfg, start, end):
     scores = [r["score"] for r in sleep]
     hrv_last = hrv[-1] if hrv else None
     hrv_status = (
-        "good"
-        if hrv_last and hrv_last["last_night_avg"] and hrv_last["baseline_low"]
-        and hrv_last["last_night_avg"] >= hrv_last["baseline_low"]
-        else "warning" if hrv_last else "neutral"
+        "neutral"
+        if not hrv_last or hrv_last["last_night_avg"] is None or hrv_last["baseline_low"] is None
+        else "good" if hrv_last["last_night_avg"] >= hrv_last["baseline_low"] else "warning"
     )
     charts = []
     if hrv:
