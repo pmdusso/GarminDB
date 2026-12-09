@@ -83,8 +83,8 @@ class GarminConnectAuthAdapter:
     def __token_store_file(self):
         return self.gc_config.get_token_store_file()
 
-    def login(self):
-        """Authenticate using cached DI tokens first, then configured credentials."""
+    def login(self, allow_credential_fallback=True):
+        """Authenticate using cached DI tokens first, then optionally configured credentials."""
         token_store_file = self.__token_store_file()
         if os.path.isfile(token_store_file):
             try:
@@ -99,12 +99,19 @@ class GarminConnectAuthAdapter:
                     f"Garmin Connect token login was rate limited, too many requests (HTTP 429): {e}; not falling back to credential login"
                 ) from e
             except _GARMINCONNECT_ERRORS as e:
+                self.client = None
+                if not allow_credential_fallback:
+                    raise GarminConnectAuthError(
+                        f"Cached Garmin Connect token login failed for {token_store_file}: {e}; credential/MFA fallback disabled"
+                    ) from e
                 logger.warning(
                     "cached Garmin Connect token login failed for %s: %s; falling back to credential login",
                     token_store_file, e,
                 )
-                self.client = None
-
+        elif not allow_credential_fallback:
+            raise GarminConnectAuthError(
+                f"Cached Garmin Connect token store not found at {token_store_file}; credential/MFA fallback disabled"
+            )
         username = self.gc_config.get_user()
         password = self.gc_config.get_password()
         if not username or not password:

@@ -30,8 +30,8 @@ from garmindb.summarydb import SummaryDb  # noqa: E402
 
 from garmindb import Download, Copy, Analyze  # noqa: E402
 from garmindb import FitFileProcessor, ActivityFitFileProcessor, MonitoringFitFileProcessor, SleepFitFileProcessor  # noqa: E402
-from garmindb import GarminUserSettings, GarminSocialProfile, GarminPersonalInformation, GarminWeightData, GarminSummaryData, GarminMonitoringFitData, GarminSleepFitData, \
-    GarminSleepData, GarminRhrData, GarminSettingsFitData, GarminHydrationData, GarminConnectMetricRawData  # noqa: E402
+from garmindb import GarminUserSettings, GarminSocialProfile, GarminPersonalInformation, GarminPersonalApiSettings, GarminWeightData, GarminSummaryData, \
+    GarminMonitoringFitData, GarminSleepFitData, GarminSleepData, GarminRhrData, GarminSettingsFitData, GarminHydrationData, GarminConnectMetricRawData  # noqa: E402
 from garmindb import GarminJsonSummaryData, GarminJsonDetailsData, GarminTcxData, GarminActivitiesFitData  # noqa: E402
 from garmindb import ActivityExporter  # noqa: E402
 
@@ -150,15 +150,14 @@ class GarminDbMain():
             root_logger.info("Copying sleep to %s", monitoring_dir)
             copy.copy_sleep(monitoring_dir, latest)
 
-    def download_data(self, overwrite, latest, stats):
+    def download_data(self, overwrite, latest, stats, source=None):
         """Download selected activity types from Garmin Connect and save the data in files. Overwrite previously downloaded data if indicated."""
         logger.info("___Downloading %s Data___", 'Latest' if latest else 'All')
 
-        download = Download(self.gc_config)
+        download = Download(self.gc_config, source=source)
         if not download.login():
             logger.error("Failed to login!")
-            sys.exit()
-
+            sys.exit(1)
         if Statistics.activities in stats:
             if latest:
                 activity_count = self.gc_config.latest_activity_count()
@@ -245,6 +244,10 @@ class GarminDbMain():
         gsp = GarminSocialProfile(self.gc_config.get_db_params(), fit_files_dir, debug)
         if gsp.file_count() > 0:
             gsp.process()
+
+        gpas = GarminPersonalApiSettings(self.gc_config.get_db_params(), fit_files_dir, debug)
+        if gpas.file_count() > 0:
+            gpas.process()
 
         gsfd = GarminSettingsFitData(fit_files_dir, debug)
         if gsfd.file_count() > 0:
@@ -421,6 +424,8 @@ def main(argv):
     modifiers_group.add_argument("-l", "--latest", help="Only download and/or import the latest data.", action="store_true", default=False)
     modifiers_group.add_argument("-o", "--overwrite", help="Overwrite existing files when downloading. The default is to only download missing files.",
                                  action="store_true", default=False)
+    modifiers_group.add_argument("--source", choices=("auto", "personal_api", "hybrid", "garth"), default=None,
+                                 help="Garmin download source: auto, personal_api, hybrid, or garth (default from GARMINDB_SOURCE / config, fallback garth).")
     args = parser.parse_args()
 
     log_version(sys.argv[0])
@@ -455,7 +460,7 @@ def main(argv):
 
     if args.download_data:
         try:
-            garminDbMain.download_data(args.overwrite, args.latest, stats)
+            garminDbMain.download_data(args.overwrite, args.latest, stats, source=args.source)
         except GarminConnectRateLimitError as e:
             logger.error("Stopped downloading: %s. Files downloaded so far are kept; try again in a few hours.", e)
 

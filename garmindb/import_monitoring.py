@@ -46,19 +46,45 @@ class GarminWeightData(JsonFileProcessor):
         super().__init__(r'weight_\d{4}-\d{2}-\d{2}\.json', input_dir=input_dir, latest=latest, debug=debug)
         self.measurement_system = measurement_system
         self.garmin_db = GarminDb(db_params)
-        self.conversions = {'startDate': self._parse_date}
+        self.conversions = {'startDate': self._parse_date, 'summaryDate': self._parse_date}
 
     def _process_json(self, json_data):
-        weight_list = json_data['dateWeightList']
-        if len(weight_list) > 0:
-            weight = fitfile.Weight.from_grams(weight_list[0]['weight'])
+        if 'dateWeightList' in json_data:
+            weight_list = json_data['dateWeightList']
+            if len(weight_list) > 0:
+                weight = fitfile.Weight.from_grams(weight_list[0]['weight'])
+                point = {
+                    'day': json_data['startDate'],
+                    'weight': weight.kgs_or_lbs(self.measurement_system)
+                }
+                Weight.insert_or_update(self.garmin_db, point)
+                return 1
+            return 0
+
+        summaries = json_data.get('dailyWeightSummaries') or []
+        updates = 0
+        for summary in summaries:
+            if not isinstance(summary, dict):
+                continue
+            latest = summary.get('latestWeight')
+            if not isinstance(latest, dict):
+                metrics = summary.get('allWeightMetrics') or []
+                latest = metrics[0] if metrics and isinstance(metrics[0], dict) else None
+            if not latest or latest.get('weight') is None:
+                continue
+            day = summary.get('summaryDate') or latest.get('calendarDate')
+            if day is None:
+                continue
+            if isinstance(day, str):
+                day = self._parse_date(day)
+            weight = fitfile.Weight.from_grams(latest['weight'])
             point = {
-                'day': json_data['startDate'],
+                'day': day,
                 'weight': weight.kgs_or_lbs(self.measurement_system)
             }
             Weight.insert_or_update(self.garmin_db, point)
-            return 1
-        return 0
+            updates += 1
+        return updates
 
 
 class GarminMonitoringFitData(FitData):
@@ -76,7 +102,8 @@ class GarminMonitoringFitData(FitData):
         debug (Boolean): enable debug logging
 
         """
-        super().__init__(input_dir, debug, latest, True, [fitfile.FileType.monitoring_b, fitfile.FileType.hrv_status], measurement_system)
+        fit_types = [t for t in (fitfile.FileType.monitoring_b, getattr(fitfile.FileType, 'hrv_status', None)) if t is not None]
+        super().__init__(input_dir, debug, latest, True, fit_types, measurement_system)
 
 
 class GarminSleepFitData(FitData):
@@ -167,12 +194,15 @@ class GarminSleepData(JsonFileProcessor):
 
     def _process_json(self, json_data):
         daily_sleep = json_data.get('dailySleepDTO')
+        is_flat_personal = False
+        if daily_sleep is None and isinstance(json_data, dict) and 'calendarDate' in json_data and 'sleepTimeSeconds' in json_data:
+            daily_sleep = json_data
+            is_flat_personal = True
         if daily_sleep is None:
             return 0
         date = daily_sleep.get('calendarDate')
         if date is None:
             return 0
-        # Find the UTC offset so we can convert times to local
         start_utc = daily_sleep.get('sleepStartTimestampGMT')
         start_local = daily_sleep.get('sleepStartTimestampLocal')
         if start_utc and start_local:
@@ -213,7 +243,7 @@ class GarminSleepData(JsonFileProcessor):
         Sleep.insert_or_update(self.garmin_db, day_data, ignore_none=True)
         sleep_levels = json_data.get('sleepLevels')
         if sleep_levels is None:
-            return 0
+            return 1 if is_flat_personal else 0
         for sleep_level in sleep_levels:
             start = sleep_level['startGMT']
             start_local = start + datetime.timedelta(seconds=utc_offset)
@@ -248,20 +278,35 @@ class GarminRhrData(JsonFileProcessor):
         logger.info("Processing rhr data")
         super().__init__(r'rhr_\d{4}-\d{2}-\d{2}\.json', input_dir=input_dir, latest=latest, debug=debug)
         self.garmin_db = GarminDb(db_params)
-        self.conversions = {'statisticsStartDate': self._parse_date}
+        self.conversions = {'statisticsStartDate': self._parse_date, 'calendarDate': self._parse_date}
 
     def _process_json(self, json_data):
-        rhr_list = json_data['allMetrics']['metricsMap']['WELLNESS_RESTING_HEART_RATE']
-        if len(rhr_list) > 0:
-            rhr = rhr_list[0].get('value')
-            if rhr:
-                point = {
-                    'day': json_data['statisticsStartDate'],
-                    'resting_heart_rate': rhr
-                }
-                RestingHeartRate.insert_or_update(
-                    self.garmin_db, point, ignore_none=True)
-                return 1
+        if 'allMetrics' in json_data:
+            rhr_list = json_data['allMetrics']['metricsMap']['WELLNESS_RESTING_HEART_RATE']
+            if len(rhr_list) > 0:
+                rhr = rhr_list[0].get('value')
+                if rhr:
+                    point = {
+                        'day': json_data['statisticsStartDate'],
+                        'resting_heart_rate': rhr
+                    }
+                    RestingHeartRate.insert_or_update(
+                        self.garmin_db, point, ignore_none=True)
+                    return 1
+            return 0
+
+        rhr = json_data.get('restingHeartRate')
+        day = json_data.get('calendarDate')
+        if rhr and day is not None:
+            if isinstance(day, str):
+                day = self._parse_date(day)
+            point = {
+                'day': day,
+                'resting_heart_rate': rhr
+            }
+            RestingHeartRate.insert_or_update(
+                self.garmin_db, point, ignore_none=True)
+            return 1
         return 0
 
 
@@ -378,6 +423,27 @@ class GarminSocialProfile(GarminProfile):
         }
 
 
+class GarminPersonalApiSettings(GarminProfile):
+    """Import Garmin Personal API /userprofile-service/userprofile/settings into Attributes."""
+
+    def __init__(self, db_params, input_dir, debug):
+        logger.info("Processing personal API settings data")
+        super().__init__(db_params, r'^personal-api-settings\.json', input_dir=input_dir, debug=debug)
+
+    def _process_attributes(self, json_data):
+        attrs = {}
+        ms = json_data.get('measurementSystem')
+        if ms:
+            attrs['measurement_system'] = str(fitfile.field_enums.DisplayMeasure.from_string(ms))
+        if json_data.get('preferredLocale'):
+            attrs['locale'] = json_data['preferredLocale']
+        if json_data.get('timeZone'):
+            attrs['time_zone'] = json_data['timeZone']
+        if json_data.get('displayName'):
+            attrs['userName'] = json_data['displayName']
+        return attrs
+
+
 class GarminSummaryData(JsonFileProcessor):
     """Class for importing JSON formatted Garmin Connect daily summary data into a database."""
 
@@ -406,42 +472,112 @@ class GarminSummaryData(JsonFileProcessor):
             'intensityMinutesGoal': fitfile.conversions.min_to_dt_time,
         }
 
-    def _process_json(self, json_data):
+    def _normalize_v2_row(self, row):
+        """Map a Personal API /usersummary-service/v2/dailysummaries item into legacy flat keys."""
+        movement = row.get('movement') or {}
+        steps_obj = movement.get('steps') or {}
+        floors_up_obj = movement.get('floorsAscended') or {}
+        floors_down_obj = movement.get('floorsDescended') or {}
+        calories = row.get('calories') or {}
+        hr = row.get('heartRate') or {}
+        intensity = row.get('intensityMinutes') or {}
+        stress = row.get('stress') or {}
+        bb = row.get('bodyBattery') or {}
+        respiration = row.get('respiration') or {}
+        pulse_ox = row.get('pulseOx') or {}
+
+        def _mins_to_time(val):
+            if val is None or isinstance(val, datetime.time):
+                return val
+            return fitfile.conversions.min_to_dt_time(val)
+
+        day = row.get('calendarDate')
+        if isinstance(day, str):
+            day = self._parse_date(day)
+
+        return {
+            'calendarDate': day,
+            'totalDistanceMeters': steps_obj.get('distanceInMeters'),
+            'minHeartRate': hr.get('minValue'),
+            'maxHeartRate': hr.get('maxValue'),
+            'restingHeartRate': hr.get('restingValue'),
+            'averageStressLevel': stress.get('avgLevel'),
+            'dailyStepGoal': steps_obj.get('goal'),
+            'totalSteps': steps_obj.get('value'),
+            'userFloorsAscendedGoal': floors_up_obj.get('goal'),
+            'moderateIntensityMinutes': _mins_to_time(intensity.get('moderate')),
+            'vigorousIntensityMinutes': _mins_to_time(intensity.get('vigorous')),
+            'intensityMinutesGoal': _mins_to_time(intensity.get('goal')),
+            'floorsAscended': floors_up_obj.get('value'),
+            'floorsDescended': floors_down_obj.get('value'),
+            'netCalorieGoal': calories.get('consumedGoal'),
+            'totalKilocalories': calories.get('burnedTotal'),
+            'bmrKilocalories': calories.get('burnedResting'),
+            'activeKilocalories': calories.get('burnedActive'),
+            'consumedKilocalories': calories.get('consumed'),
+            'averageSpo2': pulse_ox.get('avgValue'),
+            'lowestSpo2': pulse_ox.get('minValue'),
+            'avgWakingRespirationValue': respiration.get('avgValue'),
+            'highestRespirationValue': respiration.get('maxValue'),
+            'lowestRespirationValue': respiration.get('minValue'),
+            'bodyBatteryChargedValue': bb.get('chargedValue'),
+            'bodyBatteryHighestValue': bb.get('maxValue'),
+            'bodyBatteryLowestValue': bb.get('minValue'),
+            'wellnessDescription': row.get('wellnessDescription'),
+        }
+
+    def _process_single_summary(self, row):
+        if any(k in row for k in ('movement', 'calories', 'heartRate', 'bodyBattery', 'pulseOx')) and 'totalSteps' not in row:
+            row = self._normalize_v2_row(row)
+        day = row.get('calendarDate')
+        if day is None:
+            return 0
         distance = fitfile.Distance.from_meters(
-            self._get_field(json_data, 'totalDistanceMeters', int))
+            self._get_field(row, 'totalDistanceMeters', int))
         summary = {
-            'day': json_data['calendarDate'],
-            'hr_min': self._get_field(json_data, 'minHeartRate', float),
-            'hr_max': self._get_field(json_data, 'maxHeartRate', float),
-            'rhr': self._get_field(json_data, 'restingHeartRate', float),
-            'stress_avg': self._get_field(json_data, 'averageStressLevel', float),
-            'step_goal': self._get_field(json_data, 'dailyStepGoal', int),
-            'steps': self._get_field(json_data, 'totalSteps', int),
-            'floors_goal': self._get_field(json_data, 'userFloorsAscendedGoal', float),
-            'moderate_activity_time': json_data.get('moderateIntensityMinutes'),
-            'vigorous_activity_time': json_data.get('vigorousIntensityMinutes'),
-            'intensity_time_goal': json_data.get('intensityMinutesGoal'),
-            'floors_up': self._get_field(json_data, 'floorsAscended', float),
-            'floors_down': self._get_field(json_data, 'floorsDescended', float),
+            'day': day,
+            'hr_min': self._get_field(row, 'minHeartRate', float),
+            'hr_max': self._get_field(row, 'maxHeartRate', float),
+            'rhr': self._get_field(row, 'restingHeartRate', float),
+            'stress_avg': self._get_field(row, 'averageStressLevel', float),
+            'step_goal': self._get_field(row, 'dailyStepGoal', int),
+            'steps': self._get_field(row, 'totalSteps', int),
+            'floors_goal': self._get_field(row, 'userFloorsAscendedGoal', float),
+            'moderate_activity_time': row.get('moderateIntensityMinutes'),
+            'vigorous_activity_time': row.get('vigorousIntensityMinutes'),
+            'intensity_time_goal': row.get('intensityMinutesGoal'),
+            'floors_up': self._get_field(row, 'floorsAscended', float),
+            'floors_down': self._get_field(row, 'floorsDescended', float),
             'distance': distance.kms_or_miles(self.measurement_system),
-            'calories_goal': self._get_field(json_data, 'netCalorieGoal', float),
-            'calories_total': self._get_field(json_data, 'totalKilocalories', float),
-            'calories_bmr': self._get_field(json_data, 'bmrKilocalories', float),
-            'calories_active': self._get_field(json_data, 'activeKilocalories', float),
-            'calories_consumed': self._get_field(json_data, 'consumedKilocalories', float),
-            'spo2_avg': self._get_field(json_data, 'averageSpo2', float),
-            'spo2_min': self._get_field(json_data, 'lowestSpo2', float),
-            'rr_waking_avg': self._get_field(json_data, 'avgWakingRespirationValue', float),
-            'rr_max': self._get_field(json_data, 'highestRespirationValue', float),
-            'rr_min': self._get_field(json_data, 'lowestRespirationValue', float),
-            'bb_charged': self._get_field(json_data, 'bodyBatteryChargedValue', int),
-            'bb_max': self._get_field(json_data, 'bodyBatteryHighestValue', int),
-            'bb_min': self._get_field(json_data, 'bodyBatteryLowestValue', int),
-            'description': self._get_field(json_data, 'wellnessDescription'),
+            'calories_goal': self._get_field(row, 'netCalorieGoal', float),
+            'calories_total': self._get_field(row, 'totalKilocalories', float),
+            'calories_bmr': self._get_field(row, 'bmrKilocalories', float),
+            'calories_active': self._get_field(row, 'activeKilocalories', float),
+            'calories_consumed': self._get_field(row, 'consumedKilocalories', float),
+            'spo2_avg': self._get_field(row, 'averageSpo2', float),
+            'spo2_min': self._get_field(row, 'lowestSpo2', float),
+            'rr_waking_avg': self._get_field(row, 'avgWakingRespirationValue', float),
+            'rr_max': self._get_field(row, 'highestRespirationValue', float),
+            'rr_min': self._get_field(row, 'lowestRespirationValue', float),
+            'bb_charged': self._get_field(row, 'bodyBatteryChargedValue', int),
+            'bb_max': self._get_field(row, 'bodyBatteryHighestValue', int),
+            'bb_min': self._get_field(row, 'bodyBatteryLowestValue', int),
+            'description': self._get_field(row, 'wellnessDescription'),
         }
         DailySummary.insert_or_update(
             self.garmin_db, summary, ignore_none=True)
         return 1
+
+    def _process_json(self, json_data):
+        if isinstance(json_data, dict) and isinstance(json_data.get('data'), list):
+            updates = 0
+            for row in json_data['data']:
+                if isinstance(row, dict):
+                    updates += self._process_single_summary(row)
+            return updates
+        if isinstance(json_data, dict):
+            return self._process_single_summary(json_data)
+        return 0
 
 
 class GarminHydrationData(JsonFileProcessor):
@@ -469,12 +605,20 @@ class GarminHydrationData(JsonFileProcessor):
             'calendarDate': self._parse_date
         }
 
-    def _process_json(self, json_data):
-        hydration_intake = fitfile.Volume.from_milliliters(json_data['valueInML'])
-        hydration_goal = fitfile.Volume.from_milliliters(json_data['baseGoalInML'])
-        sweat_loss = fitfile.Volume.from_milliliters(json_data['sweatLossInML'])
+    def _process_single_hydration(self, entry):
+        day = entry.get('calendarDate')
+        if day is None:
+            return 0
+        if isinstance(day, str):
+            day = self._parse_date(day)
+        intake_ml = entry.get('valueInML')
+        goal_ml = entry['baseGoalInML'] if 'baseGoalInML' in entry else entry.get('goalInML')
+        sweat_ml = entry.get('sweatLossInML')
+        hydration_intake = fitfile.Volume.from_milliliters(intake_ml)
+        hydration_goal = fitfile.Volume.from_milliliters(goal_ml)
+        sweat_loss = fitfile.Volume.from_milliliters(sweat_ml)
         summary = {
-            'day': json_data['calendarDate'],
+            'day': day,
             'hydration_intake': hydration_intake.ml_or_oz(self.measurement_system, rounded=True),
             'hydration_goal': hydration_goal.ml_or_oz(self.measurement_system, rounded=True),
             'sweat_loss': sweat_loss.ml_or_oz(self.measurement_system, rounded=True)
@@ -483,6 +627,17 @@ class GarminHydrationData(JsonFileProcessor):
         DailySummary.insert_or_update(
             self.garmin_db, summary, ignore_none=True)
         return 1
+
+    def _process_json(self, json_data):
+        if isinstance(json_data, list):
+            updates = 0
+            for entry in json_data:
+                if isinstance(entry, dict):
+                    updates += self._process_single_hydration(entry)
+            return updates
+        if isinstance(json_data, dict):
+            return self._process_single_hydration(json_data)
+        return 0
 
 
 class GarminHrvData(JsonFileProcessor):

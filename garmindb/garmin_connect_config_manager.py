@@ -62,6 +62,15 @@ class GarminConnectConfigManager(JsonConfig):
         """Return the path to the Garmin Connect DI OAuth2 token store."""
         return self.config_dir + os.sep + 'garmin_tokens.json'
 
+    def get_personal_api_token_cache_file(self):
+        """Return the path to the Garmin Connect Personal API bearer token cache."""
+        return self.config_dir + os.sep + 'personal_api_bearer_token.json'
+
+    def get_personal_api_key_file(self):
+        """Return the configured Personal API key file path, if any."""
+        key_file = self.get_node_value('credentials', 'personal_api_key_file')
+        return os.path.expanduser(key_file) if key_file else None
+
     def get_db_type(self):
         """Return the type (SQLite, MySQL, etc) of database that is configured."""
         return self.get_node_value_default('db', 'type', 'sqlite')
@@ -226,6 +235,15 @@ class GarminConnectConfigManager(JsonConfig):
     def get_garmin_base_domain(self):
         """Return the Garmin base domain to use for api calls."""
         return self.get_node_value_default('garmin', 'domain', "garmin.com")
+
+    def get_download_source(self):
+        """Return the configured Garmin download source (garth, personal_api, hybrid, or auto)."""
+        raw = os.environ.get('GARMINDB_SOURCE') or self.get_node_value_default('garmin', 'source', 'garth')
+        source = str(raw).strip().lower()
+        valid = ('auto', 'personal_api', 'hybrid', 'garth')
+        if source not in valid:
+            raise ConfigException(f"Invalid Garmin download source {source!r}; expected one of {', '.join(valid)}")
+        return source
 
     def default_display_activities(cls):
         """Return a list of the default activities to display."""

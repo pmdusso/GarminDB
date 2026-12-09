@@ -195,6 +195,49 @@ class TestGarminConnectAuthAdapter(unittest.TestCase):
             adapter.download("/download-service/files/wellness/2019-01-01")
         self.assertTrue(issubclass(GarminConnectNotFoundError, GarminConnectAuthError))
 
+    def test_token_only_login_missing_file_never_reads_credentials_or_mfa(self):
+        class NoCredsConfig(FakeConfig):
+            def get_user(self):
+                raise AssertionError("get_user must not be called when allow_credential_fallback=False")
+
+            def get_password(self):
+                raise AssertionError("get_password must not be called when allow_credential_fallback=False")
+
+        def fail_mfa():
+            raise AssertionError("MFA prompt must not be called when allow_credential_fallback=False")
+
+        adapter = GarminConnectAuthAdapter(NoCredsConfig(self.temp_dir.name), garmin_factory=FakeGarmin, mfa_prompt=fail_mfa)
+        with self.assertRaisesRegex(GarminConnectAuthError, "token store not found"):
+            adapter.login(allow_credential_fallback=False)
+        self.assertEqual(len(FakeGarmin.instances), 0)
+
+    def test_token_only_login_rejected_session_never_falls_back_to_credentials_or_mfa(self):
+        token_store_file = self.config.get_token_store_file()
+        with open(token_store_file, "w", encoding="utf-8") as file:
+            file.write("{}")
+
+        class NoCredsConfig(FakeConfig):
+            def get_user(self):
+                raise AssertionError("get_user must not be called when allow_credential_fallback=False")
+
+            def get_password(self):
+                raise AssertionError("get_password must not be called when allow_credential_fallback=False")
+
+        def fail_mfa():
+            raise AssertionError("MFA prompt must not be called when allow_credential_fallback=False")
+
+        adapter = GarminConnectAuthAdapter(
+            NoCredsConfig(self.temp_dir.name),
+            garmin_factory=lambda **kw: FakeGarmin(fail_login=True, **kw),
+            mfa_prompt=fail_mfa,
+        )
+        with self.assertRaisesRegex(GarminConnectAuthError, "credential/MFA fallback disabled"):
+            adapter.login(allow_credential_fallback=False)
+        self.assertEqual(len(FakeGarmin.instances), 1)
+        self.assertNotIn("email", FakeGarmin.instances[0].kwargs)
+        self.assertNotIn("password", FakeGarmin.instances[0].kwargs)
+        self.assertIsNone(adapter.client)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
