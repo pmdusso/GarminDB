@@ -44,9 +44,9 @@ class FakePersonalAdapter:
     instances = []
 
     def __init__(self, _gc_config):
-        self.profile = {"displayName": "pedro", "measurementSystem": "metric"}
-        self.display_name = "pedro"
-        self.full_name = "pedro"
+        self.profile = {"displayName": "test_user", "measurementSystem": "metric"}
+        self.display_name = "test_user"
+        self.full_name = "test_user"
         self.connectapi_calls = []
         self.download_calls = []
         self.fail_with = None
@@ -71,9 +71,9 @@ class FakeLegacyAdapter:
     instances = []
 
     def __init__(self, _gc_config):
-        self.profile = {"displayName": "pedro", "fullName": "Pedro"}
-        self.display_name = "pedro"
-        self.full_name = "Pedro"
+        self.profile = {"displayName": "test_user", "fullName": "Test User"}
+        self.display_name = "test_user"
+        self.full_name = "Test User"
         self.login_calls = []
         self.connectapi_calls = []
         self.download_calls = []
@@ -377,7 +377,7 @@ class TestDualSchemaImports(unittest.TestCase):
 
     def test_personal_api_settings_sets_measurement_system(self):
         with open(os.path.join(self.temp_dir.name, "personal-api-settings.json"), "w", encoding="utf-8") as fh:
-            json.dump({"displayName": "pedro", "measurementSystem": "metric", "preferredLocale": "pt_BR", "timeZone": "America/Sao_Paulo"}, fh)
+            json.dump({"displayName": "test_user", "measurementSystem": "metric", "preferredLocale": "pt_BR", "timeZone": "America/Sao_Paulo"}, fh)
         GarminPersonalApiSettings(self.db_params, self.temp_dir.name, 0).process()
         self.assertEqual(Attributes.measurements_type(self.db), fitfile.field_enums.DisplayMeasure.metric)
 

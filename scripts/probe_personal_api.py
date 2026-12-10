@@ -27,7 +27,11 @@ import fitfile  # noqa: E402
 
 BASE_URL = "https://personal.connectapi.garmin.com"
 TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token"
-DEFAULT_ENV_FILE = "/Users/pmdusso/code/personal/health/.env"
+# Override with GARMIN_PERSONAL_API_ENV_FILE; default is the .env one level above the repo.
+DEFAULT_ENV_FILE = os.path.expanduser(
+    os.environ.get("GARMIN_PERSONAL_API_ENV_FILE")
+    or os.path.join(os.path.dirname(REPO_ROOT), ".env")
+)
 DEFAULT_HEALTH_DIR = os.path.expanduser("~/HealthData")
 BINARY_ACCEPT = "application/zip, application/x-zip-compressed, application/octet-stream"
 

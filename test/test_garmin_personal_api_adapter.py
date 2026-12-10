@@ -118,7 +118,7 @@ class TestGarminPersonalApiAdapter(unittest.TestCase):
         jwt2 = _make_jwt(self.now + 172800)
         session = FakeSession(
             post_responses=[FakeResponse(200, text=jwt1), FakeResponse(200, text=jwt2)],
-            get_responses=[FakeResponse(200, json_data={"displayName": "pedro"})],
+            get_responses=[FakeResponse(200, json_data={"displayName": "test_user"})],
         )
         now_box = [self.now]
         adapter = GarminPersonalApiAdapter(
@@ -130,7 +130,7 @@ class TestGarminPersonalApiAdapter(unittest.TestCase):
         )
 
         self.assertTrue(adapter.login())
-        self.assertEqual(adapter.display_name, "pedro")
+        self.assertEqual(adapter.display_name, "test_user")
         self.assertEqual(len(session.post_calls), 1)
         _url, post_kwargs = session.post_calls[0]
         self.assertEqual(post_kwargs["headers"]["Accept"], "*/*")
@@ -180,7 +180,7 @@ class TestGarminPersonalApiAdapter(unittest.TestCase):
         session = FakeSession(
             post_responses=[FakeResponse(200, text=jwt1), FakeResponse(200, text=jwt2)],
             get_responses=[
-                FakeResponse(200, json_data={"displayName": "pedro"}),
+                FakeResponse(200, json_data={"displayName": "test_user"}),
                 FakeResponse(401, text="expired"),
                 FakeResponse(200, json_data={"ok": True}),
                 FakeResponse(200, content=b"PK\x03\x04zipbytes"),
@@ -205,7 +205,7 @@ class TestGarminPersonalApiAdapter(unittest.TestCase):
         session = FakeSession(
             post_responses=[FakeResponse(200, text=jwt1), FakeResponse(403, text=f"forbidden {secret_key}")],
             get_responses=[
-                FakeResponse(200, json_data={"displayName": "pedro"}),
+                FakeResponse(200, json_data={"displayName": "test_user"}),
                 FakeResponse(404, text="not found"),
                 FakeResponse(429, text="rate limited"),
                 FakeResponse(500, text=f"err {jwt1}"),
